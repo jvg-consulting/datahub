@@ -104,4 +104,4 @@ body{background:transparent}h1{font-size:clamp(32px,4.4vw,52px)}
 #instBar img{width:44px;height:44px;border-radius:12px;flex:0 0 auto}#instBar div{flex:1;min-width:0}#instBar b{display:block;font-size:14px}#instBar span{display:block;color:var(--mut);font-size:12.5px}
 #instBar .ibx{background:none;border:0;color:var(--mut);font-size:22px;cursor:pointer;padding:2px 6px}
 @keyframes up{from{opacity:0;transform:translate(-50%,16px)}}
-@media(max-width:560px){#instChip .il{display:none}}
+@media(max-width:560px){#topNav .il{display:none}}

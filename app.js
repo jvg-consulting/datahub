@@ -86,7 +86,7 @@
   };
   function renderUpload() {
     document.title = 'JVG DataHub – Share data';
-    $('#topNav').innerHTML = '';
+    $('#topNav').innerHTML = '<a class="btn sec sm" href="?admin=1" title="Admin console">🔐<span class="il"> Admin login</span></a>';
     var types = (S.meta && S.meta.types) || ['Candidate database', 'Resumes / CVs', 'Other'];
     app.innerHTML =
       '<section class="hero">' +
