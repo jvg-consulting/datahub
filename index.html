@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>JVG DataHub – Master Data Centre</title>
+<meta name="description" content="Share candidate data with JVG securely – Excel, CSV, PDF, scans or Word. We standardise it for you.">
+<meta name="theme-color" content="#050B1A">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="bg"><div class="grid"></div><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div></div>
+<header class="top">
+  <a class="brand" href="./"><img src="icon-192.png" alt=""><span><b>JVG DataHub</b><small>Master Data Centre</small></span></a>
+  <nav id="topNav"></nav>
+</header>
+<main id="app"><div class="loading"><div class="spin"></div></div></main>
+<footer class="foot"><span id="footCo">JVG Management Consulting Pvt Ltd</span> · <span>Secure transfer · Your data stays private</span> · <a href="?admin=1" id="admLink">Admin console</a></footer>
+<div id="toast"></div>
+<div id="modal" hidden><div class="mbox"><button class="mx" id="mClose" aria-label="Close">×</button><div id="mBody"></div></div></div>
+<script src="config.js"></script>
+<script src="xlsx.full.min.js" defer></script>
+<script src="app.js"></script>
+</body>
+</html>

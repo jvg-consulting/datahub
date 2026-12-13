@@ -1,0 +1,371 @@
+/* JVG DataHub – upload page + admin console. Talks to the Apps Script web app in config.js (window.DH_API). */
+(function () {
+  'use strict';
+  var API = window.DH_API || '', app = document.getElementById('app'), store = {
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } }
+  };
+  var S = { meta: null, files: [], tok: store.get('dhTok'), dash: null, team: 'Contractual', staff: null, qTab: 'sub' };
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function n0(x) { return Number(x || 0).toLocaleString('en-IN'); }
+  function toast(m, ms) { var t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove('on'); }, ms || 3500); }
+  function modal(html) { $('#mBody').innerHTML = html; $('#modal').hidden = false; }
+  $('#mClose').onclick = function () { $('#modal').hidden = true; };
+  function api(action, data) {
+    if (!API || /PASTE/.test(API)) return Promise.reject(new Error('The DataHub is not connected yet (config.js).'));
+    var body = Object.assign({ action: action }, data || {}); if (S.tok && !body.token) body.token = S.tok;
+    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j.auth) { S.tok = null; store.set('dhTok', null); renderLogin(); throw new Error(j.msg); } if (!j.ok) throw new Error(j.msg || 'Something went wrong.'); return j; });
+  }
+  function device() { return (navigator.userAgent || '').replace(/\s+/g, ' ').slice(0, 110); }
+
+  /* ================================================================ phone + header logic (same rules as the server) */
+  function normMob(v) {
+    var d = String(v === undefined || v === null ? '' : v).replace(/\.0+$/, '').replace(/\D/g, '');
+    if (d.length === 12 && d.indexOf('91') === 0) d = d.slice(2); else if (d.length === 11 && d.charAt(0) === '0') d = d.slice(1);
+    return /^[6-9]\d{9}$/.test(d) && !/^(\d)\1{7,}/.test(d) ? d : '';
+  }
+  var SYN = [
+    ['alt', /^(alt|alternate|alternative|other|second|2nd|secondary)\s*(mobile|phone|number|no|contact|ph)|^(mobile|phone|contact)\s*(no\.?\s*)?(2|ii)$|whats\s*app/],
+    ['mobile', /^(mobile|mob|phone|ph|cell|contact|contact\s*no|contact\s*number|mobile\s*no|mobile\s*number|phone\s*no|phone\s*number|number|tel|telephone|mobile\s*\/\s*phone)\b|mobile|phone|contact\s*no/],
+    ['email', /e-?\s*mail|mail\s*id/],
+    ['name', /^(candidate|student|employee|emp|applicant|worker|trainee|full|person)?\s*name$|^name\s*of|^candidate$|^applicant$|^name\b/],
+    ['gender', /gender|^sex$|^m\s*\/\s*f$/],
+    ['dob', /dob|date\s*of\s*birth|birth|^age$/],
+    ['qual', /qualif|education|edu\b|^degree$|^course$|highest|academic/],
+    ['trade', /trade|skill|branch|speciali|stream|discipline|designation|role|position|job\s*title/],
+    ['exp', /experience|^exp\b|yoe|years|total\s*exp/],
+    ['company', /company|employer|organi[sz]ation|firm|working\s*at/],
+    ['native', /native|home\s*town|hometown|permanent|district|village|state|mandal/],
+    ['cur', /current\s*loc|location|city|present|address|area|place|residence/]
+  ];
+  function keyOf(h) { var s = String(h || '').toLowerCase().replace(/[^a-z0-9@\/\s.-]/g, ' ').replace(/\s+/g, ' ').trim(); if (!s) return ''; for (var i = 0; i < SYN.length; i++) if (SYN[i][1].test(s)) return SYN[i][0]; return ''; }
+  /** one worksheet (array of arrays) → standard records */
+  function sheetToRecords(aoa) {
+    aoa = aoa.filter(function (r) { return r && r.some(function (c) { return String(c).trim() !== ''; }); });
+    if (!aoa.length) return [];
+    var best = -1, bestScore = 0, map = null;
+    for (var i = 0; i < Math.min(20, aoa.length); i++) {
+      var m = {}, score = 0;
+      aoa[i].forEach(function (h, j) { var k = keyOf(h); if (k && m[k] === undefined) { m[k] = j; score++; } });
+      if (score > bestScore && (m.mobile !== undefined || m.name !== undefined || score >= 3)) { best = i; bestScore = score; map = m; }
+    }
+    var head = best >= 0 ? aoa[best].map(function (h) { return String(h).trim(); }) : [], body = aoa.slice(best + 1);
+    if (!map || map.mobile === undefined) {                               // no header for the mobile → find the column that holds numbers
+      map = map || {}; var w = Math.max.apply(null, body.slice(0, 200).map(function (r) { return r.length; })), bestC = -1, bestN = 0;
+      for (var c = 0; c < w; c++) { var hit = body.slice(0, 200).filter(function (r) { return normMob(r[c]); }).length; if (hit > bestN) { bestN = hit; bestC = c; } }
+      if (bestC >= 0) map.mobile = bestC;
+      if (map.name === undefined) for (var c2 = 0; c2 < w; c2++) { if (c2 === map.mobile) continue; var txt = body.slice(0, 100).filter(function (r) { return /^[A-Za-z][A-Za-z .'-]{2,40}$/.test(String(r[c2] || '').trim()); }).length; if (txt > body.slice(0, 100).length * 0.5) { map.name = c2; break; } }
+    }
+    var used = {}; Object.keys(map).forEach(function (k) { used[map[k]] = 1; });
+    return body.map(function (r) {
+      var o = {}; Object.keys(map).forEach(function (k) { o[k] = String(r[map[k]] === undefined ? '' : r[map[k]]).trim(); });
+      if (o.mobile && !normMob(o.mobile)) {                               // two numbers in one cell: "98480 12345 / 9000011122"
+        var parts = String(o.mobile).split(/[\/,;&]| or /i).map(normMob).filter(String); if (parts.length) { o.mobile = parts[0]; if (parts[1] && !o.alt) o.alt = parts[1]; }
+      }
+      var extra = []; r.forEach(function (v, j) { if (!used[j] && String(v).trim()) extra.push((head[j] || 'Col ' + (j + 1)) + ': ' + String(v).trim()); });
+      if (extra.length) o.notes = extra.join(' · ').slice(0, 500);
+      return o;
+    }).filter(function (o) { return o.name || o.mobile || o.email; });
+  }
+
+  /* ================================================================ PART 1 – upload page */
+  var KIND = function (f) {
+    var n = f.name.toLowerCase();
+    if (/\.(xlsx|xlsm|xls|csv|ods)$/.test(n)) return { k: 'x', t: n.split('.').pop().toUpperCase().slice(0, 4) };
+    if (/\.pdf$/.test(n)) return { k: 'p', t: 'PDF' };
+    if (/\.(jpe?g|png|webp|heic|tiff?|bmp|gif)$/.test(n)) return { k: 'i', t: 'IMG' };
+    if (/\.(docx?|odt|rtf|txt)$/.test(n)) return { k: 'w', t: 'DOC' };
+    return null;
+  };
+  function renderUpload() {
+    document.title = 'JVG DataHub – Share data';
+    $('#topNav').innerHTML = '';
+    var types = (S.meta && S.meta.types) || ['Candidate database', 'Resumes / CVs', 'Other'];
+    app.innerHTML =
+      '<section class="hero">' +
+      '<div><span class="eyebrow"><i></i>Master Data Centre · Live</span>' +
+      '<h1>Share data with <span class="grad">JVG</span>.<br>Any format. One standard.</h1>' +
+      '<p class="lead">Upload candidate lists, resumes, college or job-fair data in Excel, CSV, PDF, Word or even a photo of a printed list. Our DataHub reads it, standardises it and files it securely in the JVG Master Data Centre.</p>' +
+      '<div class="feats">' +
+      feat('📊', 'Excel, CSV, PDF, scans', 'Standard or messy – we map the columns') +
+      feat('🤖', 'Automatic reading', 'Printed lists and CVs read with OCR') +
+      feat('🔒', 'Private & secure', 'Encrypted transfer, restricted access') +
+      feat('✉️', 'Instant receipt', 'Reference number + thank-you mail') +
+      '</div></div>' +
+      '<div class="card glow"><div class="steps"><div class="on" id="st1"></div><div id="st2"></div><div id="st3"></div></div>' +
+      '<h2>Submit your data</h2><p class="sub">Takes less than a minute. Fields marked <em style="color:var(--c1);font-style:normal">*</em> are needed.</p>' +
+      '<form id="uf" autocomplete="on" novalidate>' +
+      '<div class="fg">' +
+      fld('name', 'Your name', 'text', true, 'e.g. Ravi Kumar', 'name') + fld('org', 'Organisation', 'text', false, 'Company / college / agency', 'organization') +
+      fld('phone', 'Phone', 'tel', true, '10-digit mobile', 'tel') + fld('email', 'E-mail (for your receipt)', 'email', false, 'you@example.com', 'email') +
+      '<div class="f"><label>Type of data <em>*</em></label><select id="type" required><option value="">Choose…</option>' + types.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') + '</select></div>' +
+      fld('place', 'From which place', 'text', true, 'City / district / state', 'address-level2') +
+      '<div class="f full"><label>Note (optional)</label><textarea id="notes" placeholder="Anything we should know – trades, batch, year, job fair name…"></textarea></div>' +
+      '</div>' +
+      '<input class="hp" id="website" tabindex="-1" autocomplete="off" aria-hidden="true">' +
+      '<div class="drop" id="drop" tabindex="0"><div class="big">⇪</div><b>Drop files here or tap to choose</b><span>You can add many files at once</span>' +
+      '<div class="chips"><span class="chip">XLSX</span><span class="chip">XLS</span><span class="chip">CSV</span><span class="chip">PDF</span><span class="chip">JPG / PNG</span><span class="chip">DOCX</span></div>' +
+      '<input type="file" id="fileIn" multiple hidden accept=".xlsx,.xls,.xlsm,.csv,.ods,.pdf,.jpg,.jpeg,.png,.webp,.heic,.tif,.tiff,.bmp,.doc,.docx,.odt,.rtf,.txt"></div>' +
+      '<ul class="files" id="files"></ul>' +
+      '<label class="consent"><input type="checkbox" id="ok"> I confirm I have the right to share this data with JVG for recruitment purposes.</label>' +
+      '<button class="btn wide" id="go" type="submit">Submit securely →</button>' +
+      '<p class="note">🔒 Sent over an encrypted connection to the JVG Master Data Centre.</p>' +
+      '</form></div></section>';
+    var drop = $('#drop'), inp = $('#fileIn');
+    drop.onclick = function () { inp.click(); };
+    drop.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inp.click(); } };
+    inp.onchange = function () { addFiles(inp.files); inp.value = ''; };
+    ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+    drop.addEventListener('drop', function (e) { addFiles(e.dataTransfer.files); });
+    $$('#uf input, #uf select').forEach(function (el) { el.addEventListener('input', function () { el.classList.remove('err'); stepper(); }); });
+    $('#uf').onsubmit = function (e) { e.preventDefault(); submit(); };
+    try { var last = JSON.parse(store.get('dhMe') || '{}'); ['name', 'org', 'phone', 'email', 'place'].forEach(function (k) { if (last[k]) $('#' + k).value = last[k]; }); } catch (e) { }
+    renderFiles(); stepper();
+  }
+  function feat(ic, b, s) { return '<div class="feat"><div class="ic">' + ic + '</div><div><b>' + b + '</b><span>' + s + '</span></div></div>'; }
+  function fld(id, lab, type, req, ph, ac) { return '<div class="f"><label for="' + id + '">' + lab + (req ? ' <em>*</em>' : '') + '</label><input id="' + id + '" type="' + type + '" placeholder="' + esc(ph) + '"' + (ac ? ' autocomplete="' + ac + '"' : '') + (req ? ' required' : '') + '></div>'; }
+  function stepper() {
+    var a = ['name', 'phone', 'type', 'place'].every(function (k) { var el = $('#' + k); return el && el.value.trim(); });
+    $('#st2').classList.toggle('on', a); $('#st3').classList.toggle('on', a && S.files.length > 0);
+  }
+  function addFiles(list) {
+    var max = ((S.meta && S.meta.maxMb) || 15) * 1024 * 1024;
+    Array.prototype.forEach.call(list, function (f) {
+      var k = KIND(f); if (!k) { toast('“' + f.name + '” is not a supported file type.'); return; }
+      if (f.size > max) { toast('“' + f.name + '” is larger than ' + Math.round(max / 1048576) + ' MB.'); return; }
+      if (S.files.some(function (x) { return x.f.name === f.name && x.f.size === f.size; })) return;
+      var item = { f: f, k: k, rows: null, info: k.k === 'x' ? 'Reading…' : 'Will be read automatically (OCR)', state: '' };
+      S.files.push(item);
+      if (k.k === 'x') readSheet(item);
+    });
+    renderFiles(); stepper();
+  }
+  function readSheet(item) {
+    var go = function () {
+      if (!window.XLSX) { setTimeout(go, 300); return; }
+      var fr = new FileReader();
+      fr.onload = function () {
+        try {
+          var wb = XLSX.read(new Uint8Array(fr.result), { type: 'array', cellDates: false, raw: false }), all = [];
+          wb.SheetNames.forEach(function (sn) { all = all.concat(sheetToRecords(XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: '' }))); });
+          item.rows = all;
+          var ok = all.filter(function (r) { return normMob(r.mobile) || normMob(r.alt); }).length;
+          item.info = n0(all.length) + ' rows found · ' + n0(ok) + ' with a proper mobile' + (all.length - ok ? ' · ' + n0(all.length - ok) + ' will be set aside' : '');
+          if (!all.length) { item.rows = null; item.info = 'No rows recognised – we will read it on our side'; }
+        } catch (e) { item.rows = null; item.info = 'Will be read on our side'; }
+        renderFiles();
+      };
+      fr.readAsArrayBuffer(item.f);
+    };
+    go();
+  }
+  function renderFiles() {
+    var ul = $('#files'); if (!ul) return;
+    ul.innerHTML = S.files.map(function (x, i) {
+      return '<li class="file"><div class="fi ' + x.k.k + '">' + x.k.t + '</div><div class="fm"><div class="fn">' + esc(x.f.name) + '</div><div class="fs">' + (x.f.size / 1024 < 1024 ? Math.max(1, Math.round(x.f.size / 1024)) + ' KB' : (x.f.size / 1048576).toFixed(1) + ' MB') + ' · ' + esc(x.info) + '</div>' +
+        '<div class="bar"><i style="width:' + (x.pct || 0) + '%"></i></div></div>' + (x.state ? '<span class="pill ' + (x.state === 'done' ? 'g' : x.state === 'err' ? 'r' : 'b') + '">' + (x.state === 'done' ? '✓' : x.state === 'err' ? '!' : '…') + '</span>' : '<button type="button" class="rm" data-i="' + i + '" aria-label="Remove">×</button>') + '</li>';
+    }).join('');
+    $$('.rm', ul).forEach(function (b) { b.onclick = function () { S.files.splice(Number(b.getAttribute('data-i')), 1); renderFiles(); stepper(); }; });
+  }
+  function b64(file) { return new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(String(fr.result).split(',')[1] || ''); }; fr.onerror = rej; fr.readAsDataURL(file); }); }
+  function submit() {
+    var need = ['name', 'phone', 'type', 'place'], bad = need.filter(function (k) { return !$('#' + k).value.trim(); });
+    var ph = $('#phone').value.replace(/\D/g, ''); if (ph && ph.length < 10) bad.push('phone');
+    var em = $('#email').value.trim(); if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) bad.push('email');
+    bad.forEach(function (k) { $('#' + k).classList.add('err'); });
+    if (bad.length) { toast('Please check the highlighted fields.'); $('#' + bad[0]).focus(); return; }
+    if (!S.files.length) { toast('Please add at least one file.'); return; }
+    if (!$('#ok').checked) { toast('Please tick the confirmation box.'); return; }
+    var meta = { name: $('#name').value.trim(), org: $('#org').value.trim(), phone: $('#phone').value.trim(), email: em, type: $('#type').value, place: $('#place').value.trim(), notes: $('#notes').value.trim(), device: device() };
+    store.set('dhMe', JSON.stringify({ name: meta.name, org: meta.org, phone: meta.phone, email: meta.email, place: meta.place }));
+    var btn = $('#go'); btn.disabled = true; btn.textContent = 'Connecting…';
+    var sub, total = { read: 0, valid: 0, discarded: 0, dup: 0 }, fails = 0;
+    api('subStart', { meta: meta, website: $('#website').value }).then(function (j) {
+      sub = j; btn.textContent = 'Uploading…';
+      return S.files.reduce(function (p, item) { return p.then(function () { return sendFile(sub, item, total).catch(function (e) { fails++; item.state = 'err'; item.info = e.message; renderFiles(); }); }); }, Promise.resolve());
+    }).then(function () {
+      return api('subEnd', { id: sub.id, key: sub.key, files: S.files.length });
+    }).then(function (j) { renderThanks(meta, j, fails); S.files = []; })
+      .catch(function (e) { btn.disabled = false; btn.textContent = 'Submit securely →'; toast(e.message, 6000); });
+  }
+  function sendFile(sub, item, total) {
+    item.state = 'up'; item.pct = 5; renderFiles();
+    var add = function (a) { ['read', 'valid', 'discarded', 'dup'].forEach(function (k) { total[k] += a[k] || 0; }); };
+    if (item.rows && item.rows.length) {
+      var chunks = [], CH = 1500; for (var i = 0; i < item.rows.length; i += CH) chunks.push(item.rows.slice(i, i + CH));
+      var smallEnough = item.f.size <= 8 * 1024 * 1024;
+      return (smallEnough ? b64(item.f) : Promise.resolve('')).then(function (data) {
+        return chunks.reduce(function (p, ch, k) {
+          return p.then(function () {
+            var q = { id: sub.id, key: sub.key, file: item.f.name, rows: ch }; if (k === 0 && data) { q.b64 = data; q.fileName = item.f.name; q.mime = item.f.type; }
+            return api('subRows', q).then(function (j) { add(j.added); item.pct = Math.round((k + 1) / chunks.length * 100); renderFiles(); });
+          });
+        }, Promise.resolve());
+      }).then(function () { item.state = 'done'; item.info = 'Received ✓'; renderFiles(); });
+    }
+    return b64(item.f).then(function (data) {
+      item.pct = 40; item.info = 'Reading the file…'; renderFiles();
+      return api('subFile', { id: sub.id, key: sub.key, fileName: item.f.name, mime: item.f.type || 'application/octet-stream', b64: data });
+    }).then(function (j) { add(j.added); item.pct = 100; item.state = 'done'; item.info = 'Received ✓' + (j.added.read ? ' · ' + j.added.read + ' records read' : ' · kept for our team'); renderFiles(); });
+  }
+  function renderThanks(meta, j, fails) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    app.innerHTML = '<section class="thanks"><div class="tick"><svg viewBox="0 0 52 52"><path d="M14 27 l8 8 l16 -18"/></svg></div>' +
+      '<span class="eyebrow"><i></i>Submission received</span><h1 style="font-size:clamp(28px,4.4vw,44px)">Thank you, <span class="grad">' + esc(meta.name.split(' ')[0]) + '</span>!</h1>' +
+      '<p class="lead" style="margin:0 auto">Your data has reached the JVG Master Data Centre safely. Our team will take it forward.' + (meta.email ? ' A receipt has been sent to <b>' + esc(meta.email) + '</b>.' : '') + '</p>' +
+      '<div class="ref">' + esc(j.id) + '</div>' +
+      '<div class="kpis" style="text-align:left"><div class="kpi"><small>Records received</small><b>' + n0(j.read) + '</b></div><div class="kpi" style="--k:rgba(34,197,94,.22)"><small>Accepted</small><b>' + n0(j.valid) + '</b><span>new, with a proper mobile</span></div>' +
+      '<div class="kpi" style="--k:rgba(139,92,246,.22)"><small>Already with us</small><b>' + n0(j.dup) + '</b></div><div class="kpi" style="--k:rgba(239,68,68,.2)"><small>Set aside</small><b>' + n0(j.discarded) + '</b><span>no / wrong mobile</span></div></div>' +
+      (fails ? '<p class="bad" style="margin-top:14px">' + fails + ' file(s) could not be sent – please try them again.</p>' : '') +
+      '<p class="muted" style="margin-top:18px">Please keep the reference number for any follow-up.</p>' +
+      '<button class="btn" id="more" style="margin-top:8px">Upload more data</button></section>';
+    $('#more').onclick = renderUpload;
+  }
+
+  /* ================================================================ PART 2 – admin console */
+  function renderLogin(step, email) {
+    document.title = 'JVG DataHub – Admin';
+    $('#topNav').innerHTML = '<a class="btn sec sm" href="./">Upload page</a>';
+    app.innerHTML = '<div class="login card glow"><span class="eyebrow"><i></i>Admin console</span><h2 style="margin-top:14px">' + (step === 'code' ? 'Enter your code' : 'Sign in') + '</h2>' +
+      '<p class="sub">' + (step === 'code' ? 'We e-mailed a 6-digit code to <b>' + esc(email) + '</b>.' : 'Only JVG DataHub admins can sign in. We will e-mail you a one-time code.') + '</p>' +
+      (step === 'code' ? '<div class="f"><label>Code</label><input id="code" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code" style="font-size:22px;letter-spacing:8px;text-align:center"></div>'
+        : '<div class="f"><label>Admin e-mail</label><input id="aem" type="email" placeholder="you@company.com" autocomplete="email" value="' + esc(store.get('dhAdm') || '') + '"></div>') +
+      '<button class="btn wide" id="lgo">' + (step === 'code' ? 'Sign in →' : 'Send code →') + '</button>' + (step === 'code' ? '<p class="note"><a href="#" id="back">Use another e-mail</a></p>' : '') + '</div>';
+    var go = $('#lgo');
+    if (step === 'code') {
+      $('#code').focus(); $('#back').onclick = function (e) { e.preventDefault(); renderLogin(); };
+      go.onclick = function () { go.disabled = true; api('verify', { email: email, code: $('#code').value.trim(), device: device() }).then(function (j) { S.tok = j.token; store.set('dhTok', j.token); renderAdmin(); }).catch(function (e) { go.disabled = false; toast(e.message); }); };
+      $('#code').onkeydown = function (e) { if (e.key === 'Enter') go.click(); };
+    } else {
+      go.onclick = function () { var em = $('#aem').value.trim().toLowerCase(); if (!em) return; store.set('dhAdm', em); go.disabled = true; api('otp', { email: em }).then(function () { renderLogin('code', em); }).catch(function (e) { go.disabled = false; toast(e.message); }); };
+      $('#aem').onkeydown = function (e) { if (e.key === 'Enter') go.click(); };
+    }
+  }
+  var COLORS = { 'Not called yet': '#475569', 'Not responding': '#F59E0B', 'Wrong number': '#EF4444', 'Not interested': '#FB7185', 'Interested': '#38BDF8', 'CV shared': '#818CF8', 'Selected': '#22C55E', 'Rejected': '#A855F7', 'Joined': '#10B981' };
+  function score(o) {
+    var called = o.n - (o['Not called yet'] || 0); if (called < 5) return { reach: null, pos: null, g: 'N', called: called };
+    var reach = (called - (o['Not responding'] || 0) - (o['Wrong number'] || 0)) / called, pos = ((o.Interested || 0) + (o['CV shared'] || 0) + (o.Selected || 0) + (o.Joined || 0) + (o.Rejected || 0)) / called;
+    var s = reach * 0.5 + pos * 0.5, g = s >= 0.6 ? 'A' : s >= 0.45 ? 'B' : s >= 0.3 ? 'C' : 'D';
+    return { reach: reach, pos: pos, g: g, called: called };
+  }
+  function pct(x) { return x === null ? '—' : Math.round(x * 100) + '%'; }
+  function stack(o) { if (!o.n) return '<div class="stack"></div>'; return '<div class="stack" title="' + Object.keys(COLORS).map(function (k) { return k + ': ' + (o[k] || 0); }).join('\n') + '">' + Object.keys(COLORS).map(function (k) { return o[k] ? '<i style="width:' + (o[k] / o.n * 100) + '%;background:' + COLORS[k] + '"></i>' : ''; }).join('') + '</div>'; }
+  function renderAdmin(refresh) {
+    document.title = 'JVG DataHub – Admin console';
+    $('#topNav').innerHTML = '<button class="btn sec sm" id="rf">↻ Refresh</button><button class="btn sec sm" id="so">Sign out</button>';
+    $('#rf').onclick = function () { renderAdmin(true); };
+    $('#so').onclick = function () { api('logout', { token: S.tok }).catch(function () { }); S.tok = null; store.set('dhTok', null); renderLogin(); };
+    if (!S.dash) app.innerHTML = '<div class="loading"><div class="spin"></div></div>';
+    Promise.all([api('dash', { refresh: !!refresh }), S.staff ? Promise.resolve({ staff: S.staff }) : api('staff')]).then(function (r) {
+      S.dash = r[0]; S.staff = r[1].staff; drawAdmin();
+    }).catch(function (e) { if (S.tok) app.innerHTML = '<div class="card"><h2>Could not load</h2><p class="sub">' + esc(e.message) + '</p><button class="btn" onclick="location.reload()">Try again</button></div>'; });
+  }
+  function drawAdmin() {
+    var d = S.dash, k = d.kpi;
+    app.innerHTML =
+      '<div class="sech"><div><span class="eyebrow"><i></i>Admin console</span><h1 style="font-size:clamp(26px,3.6vw,38px);margin:12px 0 0">Master <span class="grad">Data Centre</span></h1></div><span class="muted">Signed in as ' + esc(d.me) + '</span></div>' +
+      '<div class="kpis sec">' +
+      kpi('Total records', k.total, k.todayRecs ? '+' + n0(k.todayRecs) + ' today' : 'all uploads', 'rgba(34,211,238,.2)') +
+      kpi('Pending allocation', k.pool, 'ready to call', 'rgba(245,158,11,.25)', 'hl') +
+      kpi('Allocated', k.allocated, n0(k.queued) + ' on the way · ' + n0(k.delivered) + ' in sheets', 'rgba(59,130,246,.22)') +
+      kpi('Discarded', k.discarded, 'no / wrong mobile', 'rgba(239,68,68,.2)') +
+      kpi('Duplicates', k.duplicate, 'already in the centre', 'rgba(139,92,246,.22)') +
+      kpi('Submissions', k.subs, k.todaySubs ? n0(k.todaySubs) + ' today' : '', 'rgba(16,185,129,.2)') + '</div>' +
+      '<div class="two sec"><div class="card glow" id="alloc"></div><div class="card" id="qAll"></div></div>' +
+      '<div class="card sec" id="quality"></div>' +
+      '<div class="card sec" id="subs"></div>' +
+      '<div class="card sec"><h2>Activity</h2><ul class="log">' + d.logs.map(function (l) { return '<li><small>' + esc(l.at) + '</small><div><b>' + esc(l.what) + '</b> <span class="muted">· ' + esc(l.who) + '</span><br><small>' + esc(l.det) + '</small></div></li>'; }).join('') + '</ul></div>';
+    drawAlloc(); drawQAll(); drawQuality(); drawSubs();
+  }
+  function kpi(t, v, s, c, cls) { return '<div class="kpi ' + (cls || '') + '" style="--k:' + c + '"><small>' + t + '</small><b>' + n0(v) + '</b><span>' + esc(s || '') + '</span></div>'; }
+  function drawAlloc() {
+    var d = S.dash, el = $('#alloc'), st = S.staff || { Contractual: [], Permanent: [] }, list = st[S.team] || [];
+    var typeOpts = Object.keys(d.poolType).sort().map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + ' (' + n0(d.poolType[t]) + ')</option>'; }).join('');
+    var subOpts = d.poolSub.map(function (s) { return '<option value="' + esc(s.id) + '">' + esc(s.label) + ' (' + n0(s.n) + ')</option>'; }).join('');
+    el.innerHTML = '<div class="sech"><h2>Allocate data</h2><div class="seg"><button data-t="Contractual" class="' + (S.team === 'Contractual' ? 'on' : '') + '">Contractual</button><button data-t="Permanent" class="' + (S.team === 'Permanent' ? 'on' : '') + '">Permanent</button></div></div>' +
+      '<div class="row"><div class="f"><label>Data type</label><select id="aType"><option value="">All types</option>' + typeOpts + '</select></div><div class="f"><label>From submission</label><select id="aSub"><option value="">All submissions</option>' + subOpts + '</select></div></div>' +
+      '<div class="row" style="margin-top:14px;align-items:center;justify-content:space-between"><div class="avail" id="avail">0<small>available for this choice</small></div>' +
+      '<div class="row"><div class="f" style="min-width:110px"><label>Each person</label><input id="each" type="number" min="0" placeholder="e.g. 50"></div><button class="btn sec sm" id="fill" type="button">Apply to all</button><button class="btn sec sm" id="split" type="button">Split all equally</button></div></div>' +
+      (st[S.team === 'Contractual' ? 'csError' : 'pmError'] ? '<p class="bad">' + esc(st[S.team === 'Contractual' ? 'csError' : 'pmError']) + '</p>' : '') +
+      '<div class="people">' + (list.length ? list.map(function (p, i) { return '<div class="person"><div><b>' + esc(p.name) + '</b><span>' + esc(p.role) + '</span></div><input type="number" min="0" data-n="' + esc(p.name) + '" placeholder="0"></div>'; }).join('') : '<p class="muted">No ' + S.team.toLowerCase() + ' staff found.</p>') + '</div>' +
+      '<div class="row" style="justify-content:space-between;align-items:center;margin-top:12px"><span class="muted" id="tot">Total 0</span><button class="btn" id="doAlloc">Allocate →</button></div>' +
+      '<p class="note" style="text-align:left">' + (S.team === 'Contractual' ? 'Goes into each person\'s My Calls (masked mobile, Source “JVG DataHub”) within about 5 minutes.' : 'Written straight into each person\'s tracker (Daily Log); the tracker masks the number.') + ' Oldest data first.</p>';
+    $$('.seg button', el).forEach(function (b) { b.onclick = function () { S.team = b.getAttribute('data-t'); drawAlloc(); }; });
+    var avail = function () {
+      var t = $('#aType').value, s = $('#aSub').value, n;
+      if (s) { var x = d.poolSub.filter(function (y) { return y.id === s; })[0]; n = x ? x.n : 0; if (t) n = '≤ ' + n0(n); }
+      else n = t ? d.poolType[t] || 0 : d.kpi.pool;
+      $('#avail').innerHTML = (typeof n === 'number' ? n0(n) : n) + '<small>available for this choice</small>'; return typeof n === 'number' ? n : Infinity;
+    };
+    var total = function () { var t = $$('[data-n]', el).reduce(function (s, i) { return s + (Number(i.value) || 0); }, 0); $('#tot').textContent = 'Total ' + n0(t); return t; };
+    $('#aType').onchange = avail; $('#aSub').onchange = avail; avail();
+    $$('[data-n]', el).forEach(function (i) { i.oninput = total; });
+    $('#fill').onclick = function () { var v = Number($('#each').value) || 0; $$('[data-n]', el).forEach(function (i) { i.value = v || ''; }); total(); };
+    $('#split').onclick = function () { var a = avail(), ins = $$('[data-n]', el); if (!ins.length || !isFinite(a)) return; var each = Math.floor(a / ins.length), extra = a - each * ins.length; ins.forEach(function (i, j) { i.value = each + (j < extra ? 1 : 0) || ''; }); total(); };
+    $('#doAlloc').onclick = function () {
+      var alloc = $$('[data-n]', el).map(function (i) { return { name: i.getAttribute('data-n'), n: Number(i.value) || 0 }; }).filter(function (x) { return x.n > 0; });
+      var t = total(); if (!t) { toast('Enter how many records each person gets.'); return; }
+      if (t > avail()) { toast('Only ' + n0(avail()) + ' available for this choice.'); return; }
+      var btn = this; btn.disabled = true; btn.textContent = 'Allocating…';
+      api('allocate', { team: S.team, alloc: alloc, type: $('#aType').value, sub: $('#aSub').value }).then(function (j) {
+        var errs = j.result.filter(function (x) { return x.error; });
+        modal('<h2>✔ Allocated</h2><p class="sub">' + esc(j.note) + '</p><table class="tbl"><tr><th>Person</th><th class="n">Records</th><th></th></tr>' + j.result.map(function (x) { return '<tr><td>' + esc(x.name) + '</td><td class="n">' + n0(x.n) + '</td><td>' + (x.error ? '<span class="bad">' + esc(x.error) + '</span>' : '<span class="pill g">done</span>') + '</td></tr>'; }).join('') + '</table>' + (errs.length ? '<p class="bad">The failed ones went back to the pool.</p>' : ''));
+        renderAdmin();
+      }).catch(function (e) { btn.disabled = false; btn.textContent = 'Allocate →'; toast(e.message, 6000); });
+    };
+  }
+  function drawQAll() {
+    var q = S.dash.quality.all, s = score(q);
+    $('#qAll').innerHTML = '<h2>Calling outcome – all allocated data</h2><p class="sub">Updates every hour from the calling sheets (↻ Refresh pulls it now).</p>' +
+      '<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><small>Allocated</small><b>' + n0(q.n) + '</b></div><div class="kpi"><small>Reachable</small><b>' + pct(s.reach) + '</b><span>of called</span></div><div class="kpi"><small>Positive</small><b>' + pct(s.pos) + '</b><span>interested or better</span></div></div>' +
+      '<div style="margin-top:14px">' + stack(q) + '</div><div class="legend">' + Object.keys(COLORS).map(function (k) { return '<span style="--c:' + COLORS[k] + '">' + k + ' <b style="color:#fff">' + n0(q[k] || 0) + '</b></span>'; }).join('') + '</div>';
+  }
+  function drawQuality() {
+    var Q = S.dash.quality, tabs = [['sub', 'By submission'], ['org', 'By source / organisation'], ['type', 'By data type'], ['person', 'By caller'], ['team', 'By team']], subs = {};
+    S.dash.subs.forEach(function (s) { subs[s.id] = s; });
+    var rows = Q[S.qTab] || [];
+    $('#quality').innerHTML = '<div class="sech"><div><h2>Data quality</h2><p class="sub" style="margin:0">How good is each source? Grade A–D from reachability and positive response (needs 5+ calls).</p></div><div class="seg">' + tabs.map(function (t) { return '<button data-q="' + t[0] + '" class="' + (S.qTab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div></div>' +
+      '<div class="scroll"><table class="tbl"><tr><th>' + esc(tabs.filter(function (t) { return t[0] === S.qTab; })[0][1].replace('By ', '')) + '</th><th>Grade</th><th class="n">Allocated</th><th class="n">Called</th><th class="n">Reachable</th><th class="n">Positive</th><th class="n">CV shared</th><th class="n">Selected</th><th class="n">Joined</th><th class="n">Rejected</th><th class="n">Not resp.</th><th class="n">Wrong no.</th><th class="n">Not int.</th><th>Mix</th></tr>' +
+      (rows.length ? rows.map(function (o) {
+        var s = score(o), lab = S.qTab === 'sub' && subs[o.key] ? '<b>' + esc(o.key) + '</b><br><small class="muted">' + esc((subs[o.key].org || subs[o.key].name) + ' · ' + subs[o.key].type) + '</small>' : esc(o.key || '—');
+        return '<tr><td>' + lab + '</td><td><span class="grade ' + s.g + '">' + (s.g === 'N' ? '–' : s.g) + '</span></td><td class="n">' + n0(o.n) + '</td><td class="n">' + n0(s.called) + '</td><td class="n">' + pct(s.reach) + '</td><td class="n">' + pct(s.pos) + '</td><td class="n">' + n0(o['CV shared']) + '</td><td class="n">' + n0(o.Selected) + '</td><td class="n">' + n0(o.Joined) + '</td><td class="n">' + n0(o.Rejected) + '</td><td class="n">' + n0(o['Not responding']) + '</td><td class="n">' + n0(o['Wrong number']) + '</td><td class="n">' + n0(o['Not interested']) + '</td><td>' + stack(o) + '</td></tr>';
+      }).join('') : '<tr><td colspan="14" class="muted">Nothing allocated yet.</td></tr>') + '</table></div>';
+    $$('[data-q]', $('#quality')).forEach(function (b) { b.onclick = function () { S.qTab = b.getAttribute('data-q'); drawQuality(); }; });
+  }
+  function drawSubs() {
+    var d = S.dash;
+    $('#subs').innerHTML = '<div class="sech"><div><h2>Submission log</h2><p class="sub" style="margin:0">Every upload, newest first. Standard sheet + original files are in Drive ▸ JVG DataHub – Master Data Centre.</p></div><input id="sq" placeholder="Search name, org, phone, type…" style="max-width:280px"></div>' +
+      '<div class="scroll"><table class="tbl" id="subT"><tr><th>When</th><th>Reference</th><th>Uploaded by</th><th>Contact</th><th>Type · place</th><th class="n">Records</th><th class="n">Accepted</th><th class="n">Discarded</th><th class="n">Dup.</th><th class="n">In pool</th><th>Files</th><th></th></tr>' +
+      d.subs.map(function (s) {
+        return '<tr data-s="' + esc([s.name, s.org, s.phone, s.email, s.type, s.place, s.id].join(' ').toLowerCase()) + '"><td>' + esc(s.at) + '</td><td><b>' + esc(s.id) + '</b><br>' + (s.status === 'Received' ? '<span class="pill g">Received</span>' : '<span class="pill a">' + esc(s.status) + '</span>') + '</td>' +
+          '<td><b>' + esc(s.name) + '</b><br><small class="muted">' + esc(s.org || '—') + '</small></td><td>' + esc(s.phone) + '<br><small class="muted">' + esc(s.email || 'no e-mail') + (s.mail && /Sent/.test(s.mail) ? ' · ✉ thanked' : '') + '</small></td>' +
+          '<td>' + esc(s.type) + '<br><small class="muted">' + esc(s.place || '') + '</small></td><td class="n">' + n0(s.read) + '</td><td class="n ok">' + n0(s.valid) + '</td><td class="n bad">' + n0(s.bad) + '</td><td class="n">' + n0(s.dup) + '</td><td class="n">' + (s.pool ? '<span class="pill a">' + n0(s.pool) + '</span>' : '0') + '</td>' +
+          '<td>' + (s.sheet ? '<a href="' + esc(s.sheet) + '" target="_blank" rel="noopener">Sheet</a> · ' : '') + (s.folder ? '<a href="' + esc(s.folder) + '" target="_blank" rel="noopener">Files</a>' : '') + '</td><td><button class="btn sec sm" data-v="' + esc(s.id) + '">View</button></td></tr>';
+      }).join('') + '</table></div>';
+    $('#sq').oninput = function () { var q = this.value.toLowerCase().trim(); $$('#subT tr[data-s]').forEach(function (tr) { tr.hidden = q && tr.getAttribute('data-s').indexOf(q) < 0; }); };
+    $$('[data-v]', $('#subs')).forEach(function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-v'); modal('<div class="loading" style="min-height:200px"><div class="spin"></div></div>');
+        api('subRecords', { id: id }).then(function (j) {
+          modal('<h2>' + esc(id) + '</h2><p class="sub">First ' + j.rows.length + ' records (mobiles partly hidden).</p><div class="scroll"><table class="tbl"><tr><th>ID</th><th>Name</th><th>Mobile</th><th>E-mail</th><th>Qualification</th><th>Experience</th><th>Location</th><th>Status</th><th>Reason / with</th><th>Outcome</th></tr>' +
+            j.rows.map(function (r) { return '<tr>' + r.map(function (c, i) { return '<td>' + (i === 7 ? '<span class="pill ' + ({ Pool: 'a', Allocated: 'b', Discarded: 'r', Duplicate: 'r' }[c] || '') + '">' + esc(c) + '</span>' : esc(c)) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div>');
+        }).catch(function (e) { modal('<p class="bad">' + esc(e.message) + '</p>'); });
+      };
+    });
+  }
+
+  /* ================================================================ start */
+  var isAdmin = /[?&]admin\b/.test(location.search) || location.hash === '#admin';
+  if (isAdmin) { $('#admLink').hidden = true; if (S.tok) renderAdmin(); else renderLogin(); }
+  else {
+    renderUpload();
+    api('meta').then(function (m) { S.meta = m; if (m.company) $('#footCo').textContent = m.company; var keep = {}; ['name', 'org', 'phone', 'email', 'place', 'notes', 'type'].forEach(function (k) { var el = $('#' + k); if (el) keep[k] = el.value; }); renderUpload(); Object.keys(keep).forEach(function (k) { if (keep[k]) $('#' + k).value = keep[k]; }); stepper(); }).catch(function () { });
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
+  window.__dh = { sheetToRecords: sheetToRecords, normMob: normMob };
+})();
