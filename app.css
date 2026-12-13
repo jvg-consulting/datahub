@@ -99,3 +99,9 @@ input.err,select.err{border-color:var(--bad);box-shadow:0 0 0 4px rgba(239,68,68
 html,body{overflow-x:hidden}.seg{flex-wrap:wrap;max-width:100%}.avail{font-family:Sora,Inter,system-ui,sans-serif}
 @media(max-width:560px){.feats{display:none}.top{padding:12px 14px}.brand small{letter-spacing:1.4px}.btn.sm{padding:7px 10px}}
 body{background:transparent}h1{font-size:clamp(32px,4.4vw,52px)}
+
+#instBar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:25;display:flex;align-items:center;gap:12px;width:min(560px,calc(100vw - 24px));padding:12px 12px 12px 14px;border-radius:16px;background:rgba(10,22,50,.92);border:1px solid rgba(103,232,249,.35);box-shadow:0 18px 50px rgba(0,0,0,.5),0 0 0 1px rgba(34,211,238,.1);backdrop-filter:blur(14px);animation:up .35s ease}
+#instBar img{width:44px;height:44px;border-radius:12px;flex:0 0 auto}#instBar div{flex:1;min-width:0}#instBar b{display:block;font-size:14px}#instBar span{display:block;color:var(--mut);font-size:12.5px}
+#instBar .ibx{background:none;border:0;color:var(--mut);font-size:22px;cursor:pointer;padding:2px 6px}
+@keyframes up{from{opacity:0;transform:translate(-50%,16px)}}
+@media(max-width:560px){#instChip .il{display:none}}

@@ -16,8 +16,11 @@
   function api(action, data) {
     if (!API || /PASTE/.test(API)) return Promise.reject(new Error('The DataHub is not connected yet (config.js).'));
     var body = Object.assign({ action: action }, data || {}); if (S.tok && !body.token) body.token = S.tok;
-    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' })
-      .then(function (r) { return r.json(); })
+    var ctl = window.AbortController ? new AbortController() : null, tm = ctl && setTimeout(function () { ctl.abort(); }, action === 'subFile' ? 300000 : 90000);
+    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow', signal: ctl ? ctl.signal : undefined })
+      .catch(function (e) { throw new Error(e && e.name === 'AbortError' ? 'The DataHub server did not answer – please try again.' : 'Cannot reach the DataHub server. Check the internet, or the web app access must be "Anyone".'); })
+      .then(function (r) { clearTimeout(tm); return r.text(); })
+      .then(function (t) { try { return JSON.parse(t); } catch (e) { throw new Error(/authori|permission|sign in|accounts\.google/i.test(t) ? 'The DataHub web app needs authorisation – open the Apps Script and deploy again as "Anyone".' : 'Unexpected answer from the DataHub server.'); } })
       .then(function (j) { if (j.auth) { S.tok = null; store.set('dhTok', null); renderLogin(); throw new Error(j.msg); } if (!j.ok) throw new Error(j.msg || 'Something went wrong.'); return j; });
   }
   function device() { return (navigator.userAgent || '').replace(/\s+/g, ' ').slice(0, 110); }
@@ -242,7 +245,7 @@
       go.onclick = function () { go.disabled = true; api('verify', { email: email, code: $('#code').value.trim(), device: device() }).then(function (j) { S.tok = j.token; store.set('dhTok', j.token); renderAdmin(); }).catch(function (e) { go.disabled = false; toast(e.message); }); };
       $('#code').onkeydown = function (e) { if (e.key === 'Enter') go.click(); };
     } else {
-      go.onclick = function () { var em = $('#aem').value.trim().toLowerCase(); if (!em) return; store.set('dhAdm', em); go.disabled = true; api('otp', { email: em }).then(function () { renderLogin('code', em); }).catch(function (e) { go.disabled = false; toast(e.message); }); };
+      go.onclick = function () { var em = $('#aem').value.trim().toLowerCase(); if (!em) return; store.set('dhAdm', em); go.disabled = true; go.textContent = 'Sending the code…'; api('otp', { email: em }).then(function () { renderLogin('code', em); }).catch(function (e) { go.disabled = false; go.textContent = 'Send code →'; toast(e.message, 8000); }); };
       $('#aem').onkeydown = function (e) { if (e.key === 'Enter') go.click(); };
     }
   }
@@ -359,6 +362,39 @@
     });
   }
 
+  /* ================================================================ install as an app (icon on the phone / desktop) */
+  function initInstall(admin) {
+    if (admin) { var ml = document.querySelector('link[rel="manifest"]'); if (ml) ml.href = 'manifest-admin.webmanifest'; }
+    var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+    if (standalone) return;
+    var ua = navigator.userAgent || '', ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document),
+      inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|wv\)|GSA\//i.test(ua), android = /Android/i.test(ua), deferred = null;
+    var label = admin ? 'JVG DataHub Admin' : 'JVG DataHub';
+    window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; });
+    window.addEventListener('appinstalled', function () { hide(); toast('✔ ' + label + ' is installed – find the icon on your home screen.'); });
+    var chip = document.createElement('button'); chip.className = 'btn sec sm'; chip.id = 'instChip'; chip.innerHTML = '📲<span class="il"> Install app</span>'; chip.title = 'Install the app'; chip.onclick = install;
+    var nav = $('#topNav'); new MutationObserver(function () { if (!$('#instChip')) nav.insertBefore(chip, nav.firstChild); }).observe(nav, { childList: true });
+    nav.insertBefore(chip, nav.firstChild);
+    var bar = document.createElement('div'); bar.id = 'instBar'; bar.hidden = true;
+    bar.innerHTML = '<img src="icon-192.png" alt=""><div><b>Install ' + label + '</b><span>Add the app icon to your ' + (android || ios ? 'home screen' : 'computer') + ' – opens in one tap.</span></div><button class="btn sm" id="ibGo">Install</button><button class="ibx" id="ibNo" aria-label="Not now">×</button>';
+    document.body.appendChild(bar);
+    $('#ibGo').onclick = install;
+    $('#ibNo').onclick = function () { store.set('dhNoInst', String(Date.now() + 2 * 86400000)); hide(); };
+    function hide() { bar.hidden = true; }
+    if (Number(store.get('dhNoInst') || 0) < Date.now()) setTimeout(function () { bar.hidden = false; }, 1500);
+    function install() {
+      if (deferred) { deferred.prompt(); deferred.userChoice.then(function (c) { if (c.outcome === 'accepted') hide(); deferred = null; }); return; }
+      var steps;
+      if (inApp) steps = ['Tap the <b>⋮</b> or <b>…</b> menu at the top right.', 'Choose <b>Open in Chrome</b> (Android) or <b>Open in Safari</b> (iPhone).', 'Then tap <b>📲 Install app</b> again.'];
+      else if (ios) steps = ['Tap the <b>Share</b> button <b>⬆︎</b> at the bottom of Safari.', 'Scroll and tap <b>Add to Home Screen</b>.', 'Tap <b>Add</b> – the ' + label + ' icon appears on your home screen.'];
+      else if (android) steps = ['Tap the <b>⋮</b> menu at the top right of Chrome.', 'Tap <b>Install app</b> or <b>Add to Home screen</b>.', 'Tap <b>Install</b> – the icon appears on your home screen.'];
+      else steps = ['In Chrome or Edge, click the <b>install icon</b> <b>⊕</b> at the right end of the address bar,', 'or open the <b>⋮</b> menu → <b>Cast, save and share</b> → <b>Install page as app</b>.', 'Click <b>Install</b> – it opens like a normal program with its own icon.'];
+      modal('<div style="display:flex;gap:14px;align-items:center"><img src="icon-192.png" style="width:56px;height:56px;border-radius:14px"><div><h2 style="margin:0">Install ' + label + '</h2><p class="sub" style="margin:2px 0 0">Get the app icon on your ' + (android || ios ? 'phone' : 'computer') + '</p></div></div>' +
+        '<ol style="line-height:2;padding-left:22px;margin:18px 0 6px">' + steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol><button class="btn wide" id="iOk">Got it</button>');
+      $('#iOk').onclick = function () { $('#modal').hidden = true; };
+    }
+  }
+
   /* ================================================================ start */
   var isAdmin = /[?&]admin\b/.test(location.search) || location.hash === '#admin';
   if (isAdmin) { $('#admLink').hidden = true; if (S.tok) renderAdmin(); else renderLogin(); }
@@ -367,5 +403,6 @@
     api('meta').then(function (m) { S.meta = m; if (m.company) $('#footCo').textContent = m.company; var keep = {}; ['name', 'org', 'phone', 'email', 'place', 'notes', 'type'].forEach(function (k) { var el = $('#' + k); if (el) keep[k] = el.value; }); renderUpload(); Object.keys(keep).forEach(function (k) { if (keep[k]) $('#' + k).value = keep[k]; }); stepper(); }).catch(function () { });
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
+  initInstall(isAdmin);
   window.__dh = { sheetToRecords: sheetToRecords, normMob: normMob };
 })();
