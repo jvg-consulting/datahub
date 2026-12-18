@@ -5,7 +5,7 @@
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: function (k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } }
   };
-  var S = { meta: null, files: [], tok: store.get('dhTok'), dash: null, team: 'Contractual', staff: null, qTab: 'sub' };
+  var S = { meta: null, files: [], tok: store.get('dhTok'), dash: null, team: 'Contractual', staff: null, qTab: 'file' };
   function $(s, r) { return (r || document).querySelector(s); }
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
   function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -282,18 +282,24 @@
       kpi('Duplicates', k.duplicate, 'already in the centre', 'rgba(139,92,246,.22)') +
       kpi('Submissions', k.subs, k.todaySubs ? n0(k.todaySubs) + ' today' : '', 'rgba(16,185,129,.2)') + '</div>' +
       '<div class="two sec"><div class="card glow" id="alloc"></div><div class="card" id="qAll"></div></div>' +
+      '<div class="card sec" id="exec"></div>' +
       '<div class="card sec" id="quality"></div>' +
       '<div class="card sec" id="subs"></div>' +
       '<div class="card sec"><h2>Activity</h2><ul class="log">' + d.logs.map(function (l) { return '<li><small>' + esc(l.at) + '</small><div><b>' + esc(l.what) + '</b> <span class="muted">· ' + esc(l.who) + '</span><br><small>' + esc(l.det) + '</small></div></li>'; }).join('') + '</ul></div>';
-    drawAlloc(); drawQAll(); drawQuality(); drawSubs();
+    drawAlloc(); drawQAll(); drawExec(); drawQuality(); drawSubs();
   }
   function kpi(t, v, s, c, cls) { return '<div class="kpi ' + (cls || '') + '" style="--k:' + c + '"><small>' + t + '</small><b>' + n0(v) + '</b><span>' + esc(s || '') + '</span></div>'; }
   function drawAlloc() {
     var d = S.dash, el = $('#alloc'), st = S.staff || { Contractual: [], Permanent: [] }, list = st[S.team] || [];
     var typeOpts = Object.keys(d.poolType).sort().map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + ' (' + n0(d.poolType[t]) + ')</option>'; }).join('');
-    var subOpts = d.poolSub.map(function (s) { return '<option value="' + esc(s.id) + '">' + esc(s.label) + ' (' + n0(s.n) + ')</option>'; }).join('');
+    var pf = (d.files || []).filter(function (f) { return f.pool > 0; });   // only files that still have pending data
+    S.fsel = S.fsel || {}; Object.keys(S.fsel).forEach(function (k) { if (!pf.some(function (f) { return f.key === k; })) delete S.fsel[k]; });
     el.innerHTML = '<div class="sech"><h2>Allocate data</h2><div class="seg"><button data-t="Contractual" class="' + (S.team === 'Contractual' ? 'on' : '') + '">Contractual</button><button data-t="Permanent" class="' + (S.team === 'Permanent' ? 'on' : '') + '">Permanent</button></div></div>' +
-      '<div class="row"><div class="f"><label>Data type</label><select id="aType"><option value="">All types</option>' + typeOpts + '</select></div><div class="f"><label>From submission</label><select id="aSub"><option value="">All submissions</option>' + subOpts + '</select></div></div>' +
+      '<div class="row"><div class="f"><label>Data type</label><select id="aType"><option value="">All types</option>' + typeOpts + '</select></div>' +
+      '<div class="f" style="position:relative"><label>Files with pending data</label><button type="button" class="fpick" id="fBtn"></button>' +
+      '<div class="fpanel" id="fPan" hidden><div class="row" style="justify-content:space-between;margin-bottom:6px"><button type="button" class="btn sec sm" id="fAll">✔ Select all files</button><button type="button" class="btn sec sm" id="fNone">Clear</button></div>' +
+      (pf.length ? pf.map(function (f) { return '<label class="fopt"><input type="checkbox" data-f="' + esc(f.key) + '"' + (S.fsel && S.fsel[f.key] ? ' checked' : '') + '><span><b>' + esc(f.file) + '</b> <em>(' + n0(f.pool) + ' pending' + (f.pool !== f.total ? ' of ' + n0(f.total) : '') + ')</em><br><small class="muted">' + esc(f.sub + ' · ' + (f.by || '') + ' · ' + (f.at || '') + ' · ' + (f.type || '')) + '</small></span></label>'; }).join('')
+        : '<p class="muted">No file has pending data.</p>') + '</div></div></div>' +
       '<div class="row" style="margin-top:14px;align-items:center;justify-content:space-between"><div class="avail" id="avail">0<small>available for this choice</small></div>' +
       '<div class="row"><div class="f" style="min-width:110px"><label>Each person</label><input id="each" type="number" min="0" placeholder="e.g. 50"></div><button class="btn sec sm" id="fill" type="button">Apply to all</button><button class="btn sec sm" id="split" type="button">Split all equally</button></div></div>' +
       (st[S.team === 'Contractual' ? 'csError' : 'pmError'] ? '<p class="bad">' + esc(st[S.team === 'Contractual' ? 'csError' : 'pmError']) + '</p>' : '') +
@@ -301,14 +307,25 @@
       '<div class="row" style="justify-content:space-between;align-items:center;margin-top:12px"><span class="muted" id="tot">Total 0</span><button class="btn" id="doAlloc">Allocate →</button></div>' +
       '<p class="note" style="text-align:left">' + (S.team === 'Contractual' ? 'Goes into each person\'s My Calls (masked mobile, Source “JVG DataHub”) within about 5 minutes.' : 'Written straight into each person\'s tracker (Daily Log); the tracker masks the number.') + ' Oldest data first.</p>';
     $$('.seg button', el).forEach(function (b) { b.onclick = function () { S.team = b.getAttribute('data-t'); drawAlloc(); }; });
-    var avail = function () {
-      var t = $('#aType').value, s = $('#aSub').value, n;
-      if (s) { var x = d.poolSub.filter(function (y) { return y.id === s; })[0]; n = x ? x.n : 0; if (t) n = '≤ ' + n0(n); }
-      else n = t ? d.poolType[t] || 0 : d.kpi.pool;
-      $('#avail').innerHTML = (typeof n === 'number' ? n0(n) : n) + '<small>available for this choice</small>'; return typeof n === 'number' ? n : Infinity;
+    var chosen = function () { return pf.filter(function (f) { return S.fsel[f.key]; }); };
+    var fLabel = function () {
+      var c = chosen(), tot = pf.reduce(function (s, f) { return s + f.pool; }, 0);
+      $('#fBtn').innerHTML = (!c.length || c.length === pf.length ? '📁 All files <em>(' + n0(tot) + ' pending)</em>' : c.length === 1 ? '📄 ' + esc(c[0].file) + ' <em>(' + n0(c[0].pool) + ')</em>' : '📁 ' + c.length + ' files <em>(' + n0(c.reduce(function (s, f) { return s + f.pool; }, 0)) + ' pending)</em>') + ' ▾';
     };
+    var avail = function () {
+      var t = $('#aType').value, c = chosen(); if (!c.length) c = pf;
+      var n = c.reduce(function (s, f) { return s + (t ? f.types[t] || 0 : f.pool); }, 0);
+      $('#avail').innerHTML = n0(n) + '<small>available for this choice</small>'; return n;
+    };
+    fLabel();
+    $('#fBtn').onclick = function (e) { e.stopPropagation(); $('#fPan').hidden = !$('#fPan').hidden; };
+    $('#fPan').onclick = function (e) { e.stopPropagation(); };
+    document.addEventListener('click', function () { var p = $('#fPan'); if (p) p.hidden = true; });
+    $$('[data-f]', el).forEach(function (c) { c.onchange = function () { if (c.checked) S.fsel[c.getAttribute('data-f')] = 1; else delete S.fsel[c.getAttribute('data-f')]; fLabel(); avail(); }; });
+    $('#fAll').onclick = function () { $$('[data-f]', el).forEach(function (c) { c.checked = true; S.fsel[c.getAttribute('data-f')] = 1; }); fLabel(); avail(); };
+    $('#fNone').onclick = function () { $$('[data-f]', el).forEach(function (c) { c.checked = false; }); S.fsel = {}; fLabel(); avail(); };
     var total = function () { var t = $$('[data-n]', el).reduce(function (s, i) { return s + (Number(i.value) || 0); }, 0); $('#tot').textContent = 'Total ' + n0(t); return t; };
-    $('#aType').onchange = avail; $('#aSub').onchange = avail; avail();
+    $('#aType').onchange = avail; avail();
     $$('[data-n]', el).forEach(function (i) { i.oninput = total; });
     $('#fill').onclick = function () { var v = Number($('#each').value) || 0; $$('[data-n]', el).forEach(function (i) { i.value = v || ''; }); total(); };
     $('#split').onclick = function () { var a = avail(), ins = $$('[data-n]', el); if (!ins.length || !isFinite(a)) return; var each = Math.floor(a / ins.length), extra = a - each * ins.length; ins.forEach(function (i, j) { i.value = each + (j < extra ? 1 : 0) || ''; }); total(); };
@@ -317,7 +334,7 @@
       var t = total(); if (!t) { toast('Enter how many records each person gets.'); return; }
       if (t > avail()) { toast('Only ' + n0(avail()) + ' available for this choice.'); return; }
       var btn = this; btn.disabled = true; btn.textContent = 'Allocating…';
-      api('allocate', { team: S.team, alloc: alloc, type: $('#aType').value, sub: $('#aSub').value }).then(function (j) {
+      api('allocate', { team: S.team, alloc: alloc, type: $('#aType').value, files: chosen().map(function (f) { return f.key; }) }).then(function (j) {
         var errs = j.result.filter(function (x) { return x.error; });
         modal('<h2>✔ Allocated</h2><p class="sub">' + esc(j.note) + '</p><table class="tbl"><tr><th>Person</th><th class="n">Records</th><th></th></tr>' + j.result.map(function (x) { return '<tr><td>' + esc(x.name) + '</td><td class="n">' + n0(x.n) + '</td><td>' + (x.error ? '<span class="bad">' + esc(x.error) + '</span>' : '<span class="pill g">done</span>') + '</td></tr>'; }).join('') + '</table>' + (errs.length ? '<p class="bad">The failed ones went back to the pool.</p>' : ''));
         renderAdmin();
@@ -330,8 +347,32 @@
       '<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><small>Allocated</small><b>' + n0(q.n) + '</b></div><div class="kpi"><small>Reachable</small><b>' + pct(s.reach) + '</b><span>of called</span></div><div class="kpi"><small>Positive</small><b>' + pct(s.pos) + '</b><span>interested or better</span></div></div>' +
       '<div style="margin-top:14px">' + stack(q) + '</div><div class="legend">' + Object.keys(COLORS).map(function (k) { return '<span style="--c:' + COLORS[k] + '">' + k + ' <b style="color:#fff">' + n0(q[k] || 0) + '</b></span>'; }).join('') + '</div>';
   }
+  /* ---- executives: what each person was given and what came of it (quality + outcome of the allocated data) */
+  function drawExec() {
+    var Q = S.dash.quality, ppl = {}; (S.dash.people || []).forEach(function (p) { ppl[p.name] = p; });
+    var rows = (Q.person || []).filter(function (o) { return o.key; });
+    var max = rows.reduce(function (m, o) { return Math.max(m, o.n); }, 1);
+    $('#exec').innerHTML = '<div class="sech"><div><h2>Executives – data given and outcome</h2><p class="sub" style="margin:0">Per person: records allocated, how many reached their sheet, how many they have called and the result. Tap a name for the file-wise split.</p></div></div>' +
+      (rows.length ? '<div class="scroll"><table class="tbl"><tr><th>Executive</th><th>Grade</th><th class="n">Allocated</th><th class="n">In sheet</th><th class="n">Called</th><th style="min-width:180px">Progress</th><th class="n">Not called</th><th class="n">Reachable</th><th class="n">Positive</th><th class="n">Interested</th><th class="n">CV shared</th><th class="n">Selected</th><th class="n">Joined</th><th>Last given</th></tr>' +
+        rows.map(function (o) {
+          var s = score(o), p = ppl[o.key] || {};
+          return '<tr class="xrow" data-x="' + esc(o.key) + '" style="cursor:pointer"><td><b>' + esc(o.key) + '</b><br><small class="muted">' + esc((p.team || '') + (p.files ? ' · ' + p.files + ' file' + (p.files > 1 ? 's' : '') : '')) + '</small></td>' +
+            '<td><span class="grade ' + s.g + '">' + (s.g === 'N' ? '–' : s.g) + '</span></td><td class="n">' + n0(o.n) + '</td><td class="n">' + n0(p.delivered || 0) + (p.queued ? '<br><small class="muted">' + n0(p.queued) + ' on the way</small>' : '') + '</td>' +
+            '<td class="n">' + n0(s.called) + '</td><td><div style="width:' + Math.max(8, o.n / max * 100) + '%">' + stack(o) + '</div></td><td class="n">' + n0(o['Not called yet'] || 0) + '</td>' +
+            '<td class="n">' + pct(s.reach) + '</td><td class="n">' + pct(s.pos) + '</td><td class="n">' + n0(o['Interested'] || 0) + '</td><td class="n">' + n0(o['CV shared'] || 0) + '</td><td class="n">' + n0(o['Selected'] || 0) + '</td><td class="n">' + n0(o['Joined'] || 0) + '</td><td><small>' + esc(p.last || '') + '</small></td></tr>' +
+            '<tr class="xsub" data-xs="' + esc(o.key) + '" hidden><td colspan="14">' + xsplit(o.key) + '</td></tr>';
+        }).join('') + '</table></div><div class="legend">' + Object.keys(COLORS).map(function (k) { return '<span style="--c:' + COLORS[k] + '">' + k + '</span>'; }).join('') + '</div>'
+        : '<p class="muted">Nothing allocated yet.</p>');
+    $$('.xrow', $('#exec')).forEach(function (tr) { tr.onclick = function () { var k = tr.getAttribute('data-x'); $$('[data-xs]', $('#exec')).forEach(function (x) { if (x.getAttribute('data-xs') === k) x.hidden = !x.hidden; }); }; });
+  }
+  function xsplit(name) {
+    var list = (S.dash.quality.pf || []).filter(function (o) { return String(o.key).indexOf(name + '  ▸  ') === 0; });
+    if (!list.length) return '<span class="muted">No file split.</span>';
+    return '<table class="tbl" style="margin:4px 0 8px"><tr><th>File</th><th class="n">Given</th><th class="n">Called</th><th style="min-width:160px">Outcome</th><th class="n">Reachable</th><th class="n">Positive</th><th class="n">CV shared</th><th class="n">Selected</th><th class="n">Joined</th></tr>' +
+      list.map(function (o) { var s = score(o); return '<tr><td>' + esc(String(o.key).split('  ▸  ')[1]) + '</td><td class="n">' + n0(o.n) + '</td><td class="n">' + n0(s.called) + '</td><td>' + stack(o) + '</td><td class="n">' + pct(s.reach) + '</td><td class="n">' + pct(s.pos) + '</td><td class="n">' + n0(o['CV shared'] || 0) + '</td><td class="n">' + n0(o['Selected'] || 0) + '</td><td class="n">' + n0(o['Joined'] || 0) + '</td></tr>'; }).join('') + '</table>';
+  }
   function drawQuality() {
-    var Q = S.dash.quality, tabs = [['sub', 'By submission'], ['org', 'By source / organisation'], ['type', 'By data type'], ['person', 'By caller'], ['team', 'By team']], subs = {};
+    var Q = S.dash.quality, tabs = [['file', 'By file'], ['sub', 'By submission'], ['org', 'By source / organisation'], ['type', 'By data type'], ['person', 'By caller'], ['pf', 'Caller × file'], ['team', 'By team']], subs = {};
     S.dash.subs.forEach(function (s) { subs[s.id] = s; });
     var rows = Q[S.qTab] || [];
     $('#quality').innerHTML = '<div class="sech"><div><h2>Data quality</h2><p class="sub" style="margin:0">How good is each source? Grade A–D from reachability and positive response (needs 5+ calls).</p></div><div class="seg">' + tabs.map(function (t) { return '<button data-q="' + t[0] + '" class="' + (S.qTab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div></div>' +
