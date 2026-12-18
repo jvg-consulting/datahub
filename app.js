@@ -362,37 +362,74 @@
     });
   }
 
-  /* ================================================================ install as an app (icon on the phone / desktop) */
+  /* ================================================================ install as an app (icon on the phone / desktop)
+     As soon as the link opens, a box asks "Install the app?". Browsers only allow their own install window after a tap,
+     and Chrome / Edge get it ready a few seconds after the page is opened – the box waits for it, then installs in one tap. */
   function initInstall(admin) {
     if (admin) { var ml = document.querySelector('link[rel="manifest"]'); if (ml) ml.href = 'manifest-admin.webmanifest'; }
     var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
     if (standalone) return;
     var ua = navigator.userAgent || '', ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document),
-      inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|wv\)|GSA\//i.test(ua), android = /Android/i.test(ua), deferred = null;
-    var label = admin ? 'JVG DataHub Admin' : 'JVG DataHub';
-    window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; });
-    window.addEventListener('appinstalled', function () { hide(); toast('✔ ' + label + ' is installed – find the icon on your home screen.'); });
-    var chip = document.createElement('button'); chip.className = 'btn sec sm'; chip.id = 'instChip'; chip.innerHTML = '📲<span class="il"> Install app</span>'; chip.title = 'Install the app'; chip.onclick = install;
+      inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|wv\)|GSA\//i.test(ua), android = /Android/i.test(ua), deferred = null, installed = false, waiting = false, open = false, waitT = null;
+    var label = admin ? 'JVG DataHub Admin' : 'JVG DataHub', where = android || ios ? 'home screen' : 'computer';
+    var snoozed = function () { return Number(store.get('dhNoInst') || 0) > Date.now(); };
+    try { if (navigator.getInstalledRelatedApps) navigator.getInstalledRelatedApps().then(function (l) { installed = !!(l && l.length); }).catch(function () { }); } catch (e) { }
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault(); deferred = e; installed = false;
+      if (waiting) ready(); else if (!open && !snoozed()) ask();   // returning visit: ask at once
+    });
+    window.addEventListener('appinstalled', function () { deferred = null; installed = true; close(); toast('✔ ' + label + ' is installed – find the icon on your ' + where + '.'); });
+    var chip = document.createElement('button'); chip.className = 'btn sec sm'; chip.id = 'instChip'; chip.innerHTML = '📲<span class="il"> Install app</span>'; chip.title = 'Install the app'; chip.onclick = function () { ask(true); };
     var nav = $('#topNav'); new MutationObserver(function () { if (!$('#instChip')) nav.insertBefore(chip, nav.firstChild); }).observe(nav, { childList: true });
     nav.insertBefore(chip, nav.firstChild);
-    var bar = document.createElement('div'); bar.id = 'instBar'; bar.hidden = true;
-    bar.innerHTML = '<img src="icon-192.png" alt=""><div><b>Install ' + label + '</b><span>Add the app icon to your ' + (android || ios ? 'home screen' : 'computer') + ' – opens in one tap.</span></div><button class="btn sm" id="ibGo">Install</button><button class="ibx" id="ibNo" aria-label="Not now">×</button>';
-    document.body.appendChild(bar);
-    $('#ibGo').onclick = install;
-    $('#ibNo').onclick = function () { store.set('dhNoInst', String(Date.now() + 2 * 86400000)); hide(); };
-    function hide() { bar.hidden = true; }
-    if (Number(store.get('dhNoInst') || 0) < Date.now()) setTimeout(function () { bar.hidden = false; }, 1500);
-    function install() {
-      if (deferred) { deferred.prompt(); deferred.userChoice.then(function (c) { if (c.outcome === 'accepted') hide(); deferred = null; }); return; }
-      var steps;
-      if (inApp) steps = ['Tap the <b>⋮</b> or <b>…</b> menu at the top right.', 'Choose <b>Open in Chrome</b> (Android) or <b>Open in Safari</b> (iPhone).', 'Then tap <b>📲 Install app</b> again.'];
-      else if (ios) steps = ['Tap the <b>Share</b> button <b>⬆︎</b> at the bottom of Safari.', 'Scroll and tap <b>Add to Home Screen</b>.', 'Tap <b>Add</b> – the ' + label + ' icon appears on your home screen.'];
-      else if (android) steps = ['Tap the <b>⋮</b> menu at the top right of Chrome.', 'Tap <b>Install app</b> or <b>Add to Home screen</b>.', 'Tap <b>Install</b> – the icon appears on your home screen.'];
-      else steps = ['In Chrome or Edge, click the <b>install icon</b> <b>⊕</b> at the right end of the address bar,', 'or open the <b>⋮</b> menu → <b>Cast, save and share</b> → <b>Install page as app</b>.', 'Click <b>Install</b> – it opens like a normal program with its own icon.'];
-      modal('<div style="display:flex;gap:14px;align-items:center"><img src="icon-192.png" style="width:56px;height:56px;border-radius:14px"><div><h2 style="margin:0">Install ' + label + '</h2><p class="sub" style="margin:2px 0 0">Get the app icon on your ' + (android || ios ? 'phone' : 'computer') + '</p></div></div>' +
-        '<ol style="line-height:2;padding-left:22px;margin:18px 0 6px">' + steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol><button class="btn wide" id="iOk">Got it</button>');
-      $('#iOk').onclick = function () { $('#modal').hidden = true; };
+    var old = $('#instBar'); if (old) old.remove();
+    function close() { open = false; waiting = false; clearTimeout(waitT); if ($('#modal') && $('#iBox')) $('#modal').hidden = true; }
+    function ask(force) {
+      if (installed && !deferred) { already(); return; }
+      open = true;
+      modal('<div id="iBox"><div style="display:flex;gap:14px;align-items:center"><img src="icon-192.png?v=7" style="width:64px;height:64px;border-radius:16px"><div><h2 style="margin:0">Install the ' + label + ' app?</h2><p class="sub" style="margin:2px 0 0">Get the app icon on your ' + where + ' – it opens in one tap, like a normal app.</p></div></div>' +
+        '<div id="iMsg" class="sub" style="margin:14px 0 0;min-height:20px"></div>' +
+        '<div style="display:flex;gap:10px;margin-top:14px"><button class="btn wide" id="iYes">📲 Yes, install</button><button class="btn sec" id="iNo" style="white-space:nowrap">Not now</button></div></div>');
+      $('#iYes').onclick = go;
+      $('#iNo').onclick = function () { store.set('dhNoInst', String(Date.now() + 86400000)); close(); };
+      $('#mClose').onclick = function () { $('#modal').hidden = true; open = false; waiting = false; };
     }
+    function go() {
+      if (deferred) {
+        var d = deferred; deferred = null; d.prompt();
+        d.userChoice.then(function (c) { if (c.outcome === 'accepted') close(); else { $('#iMsg').textContent = 'Not installed. You can install it any time with 📲 Install app at the top.'; } });
+        return;
+      }
+      if (installed) { already(); return; }
+      if (inApp || ios) { manual(); return; }
+      // Chrome / Edge: the browser is still getting the app ready – wait for it (usually a few seconds)
+      waiting = true; var b = $('#iYes'); b.disabled = true; b.innerHTML = '⏳ Getting the app ready…';
+      $('#iMsg').innerHTML = 'Keep this page open and click anywhere on it once – the install button turns on in a few seconds.';
+      waitT = setTimeout(function () { if (waiting) { waiting = false; manual(true); } }, 45000);
+    }
+    function ready() {
+      waiting = false; clearTimeout(waitT); var b = $('#iYes'); if (!b) return;
+      b.disabled = false; b.innerHTML = '✅ Install now'; b.style.animation = 'pulse 1s 3';
+      $('#iMsg').innerHTML = '<b>Ready.</b> Click <b>Install now</b>, then <b>Install</b> in the browser\'s window.';
+    }
+    function already() {
+      open = true;
+      modal('<div id="iBox"><div style="display:flex;gap:14px;align-items:center"><img src="icon-192.png?v=7" style="width:64px;height:64px;border-radius:16px"><div><h2 style="margin:0">' + label + ' is already installed</h2><p class="sub" style="margin:2px 0 0">on this ' + (android || ios ? 'phone' : 'computer') + '</p></div></div>' +
+        '<ol style="line-height:1.9;padding-left:22px;margin:16px 0 6px"><li>Open it from the <b>' + label + '</b> icon on your ' + (android || ios ? 'home screen' : 'desktop / Start menu') + '.</li>' +
+        (android || ios ? '' : '<li>Or click the <b>Open in app</b> icon at the right end of the address bar.</li>') +
+        '<li>To install it again: uninstall it first' + (android || ios ? ' (long-press the icon → Uninstall)' : ' (open the app → <b>⋮</b> → Uninstall)') + ', then reload this page.</li></ol><button class="btn wide" id="iOk">OK</button></div>');
+      $('#iOk').onclick = close;
+    }
+    function manual(slow) {
+      var steps;
+      if (inApp) steps = ['Tap the <b>⋮</b> or <b>…</b> menu at the top right.', 'Choose <b>Open in Chrome</b> (Android) or <b>Open in Safari</b> (iPhone).', 'The install box comes up there.'];
+      else if (ios) steps = ['Tap the <b>Share</b> button <b>⬆︎</b> at the bottom of Safari.', 'Scroll and tap <b>Add to Home Screen</b>.', 'Tap <b>Add</b> – the ' + label + ' icon appears on your home screen.'];
+      else if (android) steps = ['Tap the <b>⋮</b> menu at the top right of Chrome.', 'Tap <b>Install app</b> or <b>Add to Home screen</b>.', 'Tap <b>Install</b>.'];
+      else steps = ['Click the <b>install icon ⊕</b> at the right end of the address bar,', 'or open the <b>⋮</b> menu → <b>Cast, save and share</b> → <b>Install page as app</b>.', 'Click <b>Install</b>.'];
+      $('#iMsg').innerHTML = (slow ? 'Your browser did not offer the one-tap install. Do it like this:' : 'On this phone the app is added like this:') + '<ol style="line-height:1.9;padding-left:22px;margin:8px 0 0">' + steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>';
+      var b = $('#iYes'); b.disabled = false; b.innerHTML = 'OK'; b.onclick = close;
+    }
+    if (!snoozed()) setTimeout(function () { if (!open) ask(); }, 900);   // ask as soon as the link opens
   }
 
   /* ================================================================ start */
