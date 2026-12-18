@@ -368,18 +368,19 @@
   function initInstall(admin) {
     if (admin) { var ml = document.querySelector('link[rel="manifest"]'); if (ml) ml.href = 'manifest-admin.webmanifest'; }
     var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
-    if (standalone) return;
+    if (standalone) { store.set('dhInstalled', '1'); return; }   // opened as the installed app – remember it for the browser tab
     var ua = navigator.userAgent || '', ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document),
       inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|wv\)|GSA\//i.test(ua), android = /Android/i.test(ua), deferred = null, installed = false, waiting = false, open = false, waitT = null;
     var label = admin ? 'JVG DataHub Admin' : 'JVG DataHub', where = android || ios ? 'home screen' : 'computer';
     var snoozed = function () { return Number(store.get('dhNoInst') || 0) > Date.now(); };
-    if (window.__bip) { deferred = window.__bip; window.__bip = null; }   // caught by index.html before this script ran
-    try { if (navigator.getInstalledRelatedApps) navigator.getInstalledRelatedApps().then(function (l) { installed = !!(l && l.length); }).catch(function () { }); } catch (e) { }
+    if (store.get('dhInstalled') === '1') installed = true;
+    if (window.__bip) { deferred = window.__bip; window.__bip = null; installed = false; store.set('dhInstalled', ''); }   // caught by index.html before this script ran
+    try { if (navigator.getInstalledRelatedApps) navigator.getInstalledRelatedApps().then(function (l) { if (l && l.length) { installed = true; store.set('dhInstalled', '1'); } }).catch(function () { }); } catch (e) { }
     window.addEventListener('beforeinstallprompt', function (e) {
-      e.preventDefault(); deferred = e; installed = false;
+      e.preventDefault(); deferred = e; installed = false; store.set('dhInstalled', '');   // Chrome offers install → it is not installed
       if (waiting) ready(); else if (!open && !snoozed()) ask();   // returning visit: ask at once
     });
-    window.addEventListener('appinstalled', function () { deferred = null; installed = true; close(); toast('✔ ' + label + ' is installed – find the icon on your ' + where + '.'); });
+    window.addEventListener('appinstalled', function () { deferred = null; installed = true; store.set('dhInstalled', '1'); close(); toast('✔ ' + label + ' is installed – find the icon on your ' + where + '.'); });
     var chip = document.createElement('button'); chip.className = 'btn sec sm'; chip.id = 'instChip'; chip.innerHTML = '📲<span class="il"> Install app</span>'; chip.title = 'Install the app'; chip.onclick = function () { ask(true); };
     var nav = $('#topNav'); new MutationObserver(function () { if (!$('#instChip')) nav.insertBefore(chip, nav.firstChild); }).observe(nav, { childList: true });
     nav.insertBefore(chip, nav.firstChild);
@@ -442,7 +443,12 @@
         '<ol style="line-height:1.9;padding-left:22px;margin:8px 0 0">' + steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>' + (slow ? '<div style="margin-top:6px">This box switches to <b>✅ Install now</b> by itself if the browser gets ready later.</div>' : '');
       var b = $('#iYes'); b.disabled = false; b.innerHTML = 'OK'; b.onclick = close;
     }
-    if (!snoozed()) setTimeout(function () { if (!open) ask(); }, 900);   // ask as soon as the link opens
+    // Ask on opening only when an install is really possible: Chrome/Edge said "ready" (or iPhone / WhatsApp, which need the steps).
+    // When the app is already installed Chrome never says ready – then nothing pops up (the address bar shows "Open in app").
+    if (!snoozed()) {
+      if (deferred) setTimeout(function () { if (!open) ask(); }, 600);
+      else if ((ios || inApp) && !installed) setTimeout(function () { if (!open) ask(); }, 900);
+    }
   }
 
   /* ================================================================ start */
