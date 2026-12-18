@@ -261,12 +261,14 @@
   function renderAdmin(refresh) {
     document.title = 'JVG DataHub – Admin console';
     $('#topNav').innerHTML = '<button class="btn sec sm" id="rf">↻ Refresh</button><button class="btn sec sm" id="so">Sign out</button>';
-    $('#rf').onclick = function () { renderAdmin(true); };
+    $('#rf').onclick = function () { var b = this; b.disabled = true; b.innerHTML = '⏳ Refreshing…'; S._rf = true; renderAdmin(true); };
     $('#so').onclick = function () { api('logout', { token: S.tok }).catch(function () { }); S.tok = null; store.set('dhTok', null); renderLogin(); };
     if (!S.dash) app.innerHTML = '<div class="loading"><div class="spin"></div></div>';
     Promise.all([api('dash', { refresh: !!refresh }), S.staff ? Promise.resolve({ staff: S.staff }) : api('staff')]).then(function (r) {
       S.dash = r[0]; S.staff = r[1].staff; drawAdmin();
-    }).catch(function (e) { if (S.tok) app.innerHTML = '<div class="card"><h2>Could not load</h2><p class="sub">' + esc(e.message) + '</p><button class="btn" onclick="location.reload()">Try again</button></div>'; });
+      if (S._rf) { S._rf = false; toast('✔ Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' – calling sheets checked.'); }
+    }).catch(function (e) {
+      if (S._rf && S.dash) { S._rf = false; var b = $('#rf'); if (b) { b.disabled = false; b.innerHTML = '↻ Refresh'; } toast('⚠ Refresh failed: ' + e.message); return; } if (S.tok) app.innerHTML = '<div class="card"><h2>Could not load</h2><p class="sub">' + esc(e.message) + '</p><button class="btn" onclick="location.reload()">Try again</button></div>'; });
   }
   function drawAdmin() {
     var d = S.dash, k = d.kpi;
