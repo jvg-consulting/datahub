@@ -373,6 +373,7 @@
       inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|wv\)|GSA\//i.test(ua), android = /Android/i.test(ua), deferred = null, installed = false, waiting = false, open = false, waitT = null;
     var label = admin ? 'JVG DataHub Admin' : 'JVG DataHub', where = android || ios ? 'home screen' : 'computer';
     var snoozed = function () { return Number(store.get('dhNoInst') || 0) > Date.now(); };
+    if (window.__bip) { deferred = window.__bip; window.__bip = null; }   // caught by index.html before this script ran
     try { if (navigator.getInstalledRelatedApps) navigator.getInstalledRelatedApps().then(function (l) { installed = !!(l && l.length); }).catch(function () { }); } catch (e) { }
     window.addEventListener('beforeinstallprompt', function (e) {
       e.preventDefault(); deferred = e; installed = false;
@@ -404,12 +405,17 @@
       if (inApp || ios) { manual(); return; }
       // Chrome / Edge: the browser is still getting the app ready – wait for it (usually a few seconds)
       waiting = true; var b = $('#iYes'); b.disabled = true; b.innerHTML = '⏳ Getting the app ready…';
-      $('#iMsg').innerHTML = 'Keep this page open and click anywhere on it once – the install button turns on in a few seconds.';
-      waitT = setTimeout(function () { if (waiting) { waiting = false; manual(true); } }, 45000);
+      $('#iMsg').innerHTML = 'One moment…';
+      check().then(function (miss) {
+        if (!waiting) return;
+        if (miss.length) { waiting = false; b.disabled = false; b.innerHTML = 'OK'; b.onclick = close;
+          $('#iMsg').innerHTML = '⚠ The app cannot be installed yet – these files are missing on the website: <b>' + miss.map(esc).join(', ') + '</b>. Upload them to the DataHub GitHub page and try again.'; return; }
+        waitT = setTimeout(function () { if (waiting) manual(true); }, 6000);   // waiting stays on: the box flips to Install now if the browser gets ready   // don't keep people waiting – show the browser's own way after 6 s
+      });
     }
     function ready() {
       waiting = false; clearTimeout(waitT); var b = $('#iYes'); if (!b) return;
-      b.disabled = false; b.innerHTML = '✅ Install now'; b.style.animation = 'pulse 1s 3';
+      b.disabled = false; b.innerHTML = '✅ Install now'; b.style.animation = 'pulse 1s 3'; b.onclick = go;
       $('#iMsg').innerHTML = '<b>Ready.</b> Click <b>Install now</b>, then <b>Install</b> in the browser\'s window.';
     }
     function already() {
@@ -420,13 +426,20 @@
         '<li>To install it again: uninstall it first' + (android || ios ? ' (long-press the icon → Uninstall)' : ' (open the app → <b>⋮</b> → Uninstall)') + ', then reload this page.</li></ol><button class="btn wide" id="iOk">OK</button></div>');
       $('#iOk').onclick = close;
     }
+    function check() {   // are the manifest and the icons really on the website?
+      var miss = [], v = '?t=' + Date.now(), mf = (document.querySelector('link[rel="manifest"]') || {}).href || 'manifest.webmanifest';
+      return fetch(mf + v, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (m) {
+        return Promise.all((m.icons || []).map(function (i) { var f = String(i.src).split('?')[0]; return fetch(f + v, { cache: 'no-store' }).then(function (r) { if (!r.ok) miss.push(f); }).catch(function () { miss.push(f); }); }));
+      }).then(function () { return miss; }).catch(function () { return [mf.split('/').pop().split('?')[0]]; });
+    }
     function manual(slow) {
       var steps;
       if (inApp) steps = ['Tap the <b>⋮</b> or <b>…</b> menu at the top right.', 'Choose <b>Open in Chrome</b> (Android) or <b>Open in Safari</b> (iPhone).', 'The install box comes up there.'];
       else if (ios) steps = ['Tap the <b>Share</b> button <b>⬆︎</b> at the bottom of Safari.', 'Scroll and tap <b>Add to Home Screen</b>.', 'Tap <b>Add</b> – the ' + label + ' icon appears on your home screen.'];
       else if (android) steps = ['Tap the <b>⋮</b> menu at the top right of Chrome.', 'Tap <b>Install app</b> or <b>Add to Home screen</b>.', 'Tap <b>Install</b>.'];
       else steps = ['Click the <b>install icon ⊕</b> at the right end of the address bar,', 'or open the <b>⋮</b> menu → <b>Cast, save and share</b> → <b>Install page as app</b>.', 'Click <b>Install</b>.'];
-      $('#iMsg').innerHTML = (slow ? 'Your browser did not offer the one-tap install. Do it like this:' : 'On this phone the app is added like this:') + '<ol style="line-height:1.9;padding-left:22px;margin:8px 0 0">' + steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>';
+      $('#iMsg').innerHTML = (slow ? 'Your browser has not switched on the one-tap install yet' + (android || ios ? '' : ' (if the app is already installed it never will – look for the <b>Open in app</b> icon at the right end of the address bar)') + '. Install it like this:' : 'On this phone the app is added like this:') +
+        '<ol style="line-height:1.9;padding-left:22px;margin:8px 0 0">' + steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>' + (slow ? '<div style="margin-top:6px">This box switches to <b>✅ Install now</b> by itself if the browser gets ready later.</div>' : '');
       var b = $('#iYes'); b.disabled = false; b.innerHTML = 'OK'; b.onclick = close;
     }
     if (!snoozed()) setTimeout(function () { if (!open) ask(); }, 900);   // ask as soon as the link opens
